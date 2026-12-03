@@ -1,7 +1,7 @@
 /* Gymlogg service worker: cachar alla appfiler så att appen fungerar offline.
    Strategi: svara direkt från cachen och uppdatera cachen i bakgrunden
    (stale-while-revalidate). Ändringar på servern syns därför vid nästa start. */
-const CACHE = 'gymlogg-v1';
+const CACHE = 'gymlogg-v2';
 const ASSETS = [
   './',
   './index.html',

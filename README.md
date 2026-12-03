@@ -2,7 +2,11 @@
 
 En enkel gymloggare för iPhone som fungerar helt offline. All data sparas bara i din telefon. Det finns ingen server och ingen inloggning.
 
-**Så funkar det:** Tryck på **Starta nytt pass** och lägg till en övning. Tryck sedan **＋ Set** och skriv in vikt och reps. Nästa set loggar du med **Kopiera förra setet** och justerar bara det som ändrats. Grå siffror i tomma fält visar vad du körde förra gången. **D** markerar drop-set och **F** markerar set till failure. Två övningar blir ett superset när du trycker **⛓ Kör som superset** mellan dem. Under **⋯** på en övning kan du byta namn, flytta eller ta bort den. Ett set tar du bort genom att trycka två gånger på **✕**.
+**Startsidan** visar dagens peppande citat (nytt varje dag), hur många pass du kört denna vecka (måndag–söndag) och dina senaste pass. Ett pass räknas när minst ett set är loggat.
+
+**Mallar:** Tryck på **＋ Ny mall**, ge den ett namn och lägg till övningar. Du kan också öppna ett pass och trycka **Spara passet som mall**. Tryck sedan på en mall på startsidan för att starta ett pass med alla övningar ifyllda. Set och reps fyller du i under passet, och förra gångens siffror syns som hjälp. Med **✎** ändrar du en mall.
+
+**Så funkar det:** Tryck på **Starta tomt pass** och lägg till en övning. Tryck sedan **＋ Set** och skriv in vikt och reps. Nästa set loggar du med **Kopiera förra setet** och justerar bara det som ändrats. Grå siffror i tomma fält visar vad du körde förra gången. **D** markerar drop-set och **F** markerar set till failure. Två övningar blir ett superset när du trycker **⛓ Kör som superset** mellan dem. Under **⋯** på en övning kan du byta namn, flytta eller ta bort den. Ett set tar du bort genom att trycka två gånger på **✕**.
 
 ---
 

@@ -5,10 +5,54 @@
    All data sparas lokalt i IndexedDB (med localStorage som reserv).
    ========================================================= */
 
-const APP_VERSION = '1.0.0';
-const LS_KEY = 'gymlogg-workouts';
+const APP_VERSION = '1.1.0';
+const LS_KEYS = { workouts: 'gymlogg-workouts', templates: 'gymlogg-templates' };
 const LS_LAST_EXPORT = 'gymlogg-last-export';
 const SS_COLORS = ['#5aa9ff', '#f5a524', '#c084fc', '#f472b6', '#2dd4bf', '#a3e635'];
+
+/* Dagens pepp – ett nytt citat varje dag. */
+const QUOTES = [
+  'Det enda passet du ångrar är det du hoppade över.',
+  'Disciplin slår motivation – dyk upp, även när det tar emot.',
+  'Små framsteg är fortfarande framsteg.',
+  'Starkare än igår. Det är hela målet.',
+  'Du behöver inte vara bäst. Du behöver bara vara bättre än förra gången.',
+  'Svett är bara svaghet som lämnar kroppen.',
+  'Varje rep räknas – även den sista som känns omöjlig.',
+  'Kroppen klarar det. Det är huvudet du ska övertyga.',
+  'Börja där du är. Använd det du har. Gör det du kan.',
+  'Ingen genväg, ingen hiss – bara trappor. Ta ett steg i taget.',
+  'Det blir inte lättare. Du blir starkare.',
+  'Ett pass i taget, ett set i taget.',
+  'Den svåra dagen bygger den starka dagen.',
+  'Vila om du måste, men ge aldrig upp.',
+  'Ju tyngre det känns, desto mer växer du.',
+  'Konsekvens slår intensitet. Kom tillbaka imorgon.',
+  'Du har aldrig ångrat ett genomfört pass.',
+  'Låt stången bära din stress – lämna den på gymmet.',
+  'Fokusera på formen. Vikterna kommer.',
+  'Det du gör idag är din styrka imorgon.',
+  'Varje expert var en gång nybörjare.',
+  'Motivation får dig att börja. Vana får dig att fortsätta.',
+  'Ge inte upp på något du tänker på varje dag.',
+  'Smärtan är tillfällig. Stoltheten varar.',
+  'Ett halvdant pass slår ett pass som aldrig blev av.',
+  'Lita på processen – resultaten kommer.',
+  'Du är en rep närmare målet än igår.',
+  'Gör det för framtida dig.',
+  'Tung dag? Bra. Det är där förändringen sker.',
+  'Ursäkter bränner inga kalorier.',
+  'Var stolt över hur långt du har kommit – och sugen på hur långt du kan gå.',
+  'Styrka handlar inte om vad du kan. Den handlar om att övervinna det du trodde att du inte kunde.',
+  'Gå in. Gör jobbet. Gå hem stolt.',
+  'Progression, inte perfektion.',
+  'Det är inte vikten som är tung – det är beslutet att börja.',
+  'En dålig träning är bättre än ingen träning.',
+  'Lyft tungt, ät bra, sov gott, upprepa.',
+  'Du tävlar bara mot den du var igår.',
+  'Stark är inget man är – det är något man blir.',
+  'Dagens set är morgondagens uppvärmning.'
+];
 
 /* ---------- Hjälpfunktioner ---------- */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -21,10 +65,8 @@ function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
 }
 
-function todayISO() {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
+const toISO = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const todayISO = () => toISO(new Date());
 
 /** Tolkar "22,5" eller "22.5" till 22.5. Tom/ogiltig text ger null. */
 function parseWeight(v) {
@@ -63,6 +105,27 @@ function fmtSet(s) {
   return t;
 }
 
+/** Måndag i veckan som innehåller datumet d (lokal tid). */
+function mondayOf(d) {
+  const m = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  m.setDate(m.getDate() - ((m.getDay() + 6) % 7));
+  return m;
+}
+
+/** ISO-veckonummer (svensk standard). */
+function isoWeek(d) {
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+  const yearStart = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  return Math.ceil(((t - yearStart) / 864e5 + 1) / 7);
+}
+
+function quoteOfTheDay() {
+  const d = new Date();
+  const dayNo = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);
+  return QUOTES[dayNo % QUOTES.length];
+}
+
 let toastTimer;
 function toast(msg, ms = 2400) {
   const el = $('#toast');
@@ -84,20 +147,21 @@ function normalizeSet(raw) {
   };
 }
 
-function normalizeExercise(raw) {
+function normalizeExercise(raw, withSets = true) {
   if (!raw || typeof raw.name !== 'string' || !raw.name.trim()) return null;
-  return {
+  const e = {
     id: typeof raw.id === 'string' && raw.id ? raw.id : uid(),
     name: raw.name.trim().slice(0, 80),
-    linkPrev: !!raw.linkPrev,
-    sets: Array.isArray(raw.sets) ? raw.sets.map(normalizeSet).filter(Boolean) : []
+    linkPrev: !!raw.linkPrev
   };
+  if (withSets) e.sets = Array.isArray(raw.sets) ? raw.sets.map(normalizeSet).filter(Boolean) : [];
+  return e;
 }
 
 function normalizeWorkout(raw) {
   if (!raw || typeof raw !== 'object') return null;
   if (typeof raw.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw.date)) return null;
-  const exercises = Array.isArray(raw.exercises) ? raw.exercises.map(normalizeExercise).filter(Boolean) : [];
+  const exercises = Array.isArray(raw.exercises) ? raw.exercises.map((e) => normalizeExercise(e)).filter(Boolean) : [];
   if (exercises[0]) exercises[0].linkPrev = false;
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : uid(),
@@ -108,7 +172,32 @@ function normalizeWorkout(raw) {
   };
 }
 
+function normalizeTemplate(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const exercises = Array.isArray(raw.exercises) ? raw.exercises.map((e) => normalizeExercise(e, false)).filter(Boolean) : [];
+  if (exercises[0]) exercises[0].linkPrev = false;
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : uid(),
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 60) : 'Mall',
+    createdAt: Number(raw.createdAt) || Date.now(),
+    updatedAt: Number(raw.updatedAt) || Date.now(),
+    exercises
+  };
+}
+
+/** Normaliserar en lista och ser till att alla id är unika. */
+function normalizeList(arr, fn) {
+  const ids = new Set();
+  return (Array.isArray(arr) ? arr : []).map(fn).filter(Boolean).map((x) => {
+    if (ids.has(x.id)) x.id = uid();
+    ids.add(x.id);
+    return x;
+  });
+}
+
 /* ---------- Lagring ---------- */
+const STORES = ['workouts', 'templates'];
+
 const Store = {
   db: null,
   useLS: false,
@@ -117,9 +206,17 @@ const Store = {
     try {
       if (!('indexedDB' in window)) throw new Error('IndexedDB saknas');
       this.db = await new Promise((resolve, reject) => {
-        const req = indexedDB.open('gymlogg', 1);
-        req.onupgradeneeded = () => req.result.createObjectStore('workouts', { keyPath: 'id' });
-        req.onsuccess = () => resolve(req.result);
+        const req = indexedDB.open('gymlogg', 2);
+        req.onupgradeneeded = () => {
+          for (const s of STORES) {
+            if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s, { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = () => {
+          // Låt en nyare version av appen uppgradera databasen utan att blockeras.
+          req.result.onversionchange = () => req.result.close();
+          resolve(req.result);
+        };
         req.onerror = () => reject(req.error);
         req.onblocked = () => reject(new Error('IndexedDB blockerad'));
       });
@@ -129,42 +226,51 @@ const Store = {
     }
   },
 
-  tx(mode, fn) {
+  tx(stores, mode, fn) {
     return new Promise((resolve, reject) => {
-      const t = this.db.transaction('workouts', mode);
-      const req = fn(t.objectStore('workouts'));
+      const t = this.db.transaction(stores, mode);
+      const req = fn(t);
       t.oncomplete = () => resolve(req ? req.result : undefined);
       t.onerror = () => reject(t.error);
       t.onabort = () => reject(t.error);
     });
   },
 
-  lsWrite(list) {
-    localStorage.setItem(LS_KEY, JSON.stringify(list));
+  lsWrite(store, list) {
+    localStorage.setItem(LS_KEYS[store], JSON.stringify(list));
     return Promise.resolve();
   },
 
-  async all() {
-    if (this.useLS) return JSON.parse(localStorage.getItem(LS_KEY) || '[]');
-    return this.tx('readonly', (st) => st.getAll());
+  async all(store) {
+    if (this.useLS) return JSON.parse(localStorage.getItem(LS_KEYS[store]) || '[]');
+    return this.tx(store, 'readonly', (t) => t.objectStore(store).getAll());
   },
-  put(w) {
-    if (this.useLS) return this.lsWrite(state.workouts);
-    return this.tx('readwrite', (st) => st.put(w));
+  put(store, obj) {
+    if (this.useLS) return this.lsWrite(store, state[store]);
+    return this.tx(store, 'readwrite', (t) => t.objectStore(store).put(obj));
   },
-  del(id) {
-    if (this.useLS) return this.lsWrite(state.workouts);
-    return this.tx('readwrite', (st) => st.delete(id));
+  del(store, id) {
+    if (this.useLS) return this.lsWrite(store, state[store]);
+    return this.tx(store, 'readwrite', (t) => t.objectStore(store).delete(id));
   },
-  replaceAll(list) {
-    if (this.useLS) return this.lsWrite(list);
-    return this.tx('readwrite', (st) => { st.clear(); list.forEach((w) => st.put(w)); });
+  /** Ersätter innehållet i flera lager i en och samma transaktion. data = { workouts: [...], templates: [...] } */
+  replace(data) {
+    const stores = Object.keys(data);
+    if (this.useLS) { stores.forEach((s) => this.lsWrite(s, data[s])); return Promise.resolve(); }
+    return this.tx(stores, 'readwrite', (t) => {
+      for (const s of stores) {
+        const st = t.objectStore(s);
+        st.clear();
+        data[s].forEach((x) => st.put(x));
+      }
+    });
   }
 };
 
 /* ---------- Tillstånd ---------- */
 const state = {
   workouts: [],
+  templates: [],
   route: { name: 'home' },
   menuOpen: null,   // id för övning vars meny är öppen
   query: '',        // text i "lägg till övning"
@@ -172,59 +278,71 @@ const state = {
 };
 
 const getWorkout = (id) => state.workouts.find((w) => w.id === id);
+const getTemplate = (id) => state.templates.find((t) => t.id === id);
 const currentWorkout = () => (state.route.name === 'workout' ? getWorkout(state.route.id) : null);
+const currentTemplate = () => (state.route.name === 'template' ? getTemplate(state.route.id) : null);
 const sortedWorkouts = () => [...state.workouts].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+const sortedTemplates = () => [...state.templates].sort((a, b) => a.name.localeCompare(b.name, 'sv'));
+const nMallar = (n) => `${n} ${n === 1 ? 'mall' : 'mallar'}`;
 const countSets = (w) => w.exercises.reduce((n, e) => n + e.sets.length, 0);
 
-/* Sparande: textfält sparas med kort fördröjning, allt annat direkt. */
+/* Sparande: textfält sparas med kort fördröjning, allt annat direkt.
+   Fungerar för både pass och mallar. */
 const pending = new Map();
 
-function persist(w) {
-  if (!state.workouts.includes(w)) return;
-  Store.put(w).catch((e) => { console.error(e); toast('Kunde inte spara!'); });
+function storeOf(obj) {
+  if (state.workouts.includes(obj)) return 'workouts';
+  if (state.templates.includes(obj)) return 'templates';
+  return null;
 }
-function saveSoon(w) {
-  w.updatedAt = Date.now();
-  const p = pending.get(w.id);
+function persist(obj) {
+  const store = storeOf(obj);
+  if (!store) return;
+  Store.put(store, obj).catch((e) => { console.error(e); toast('Kunde inte spara!'); });
+}
+function saveSoon(obj) {
+  obj.updatedAt = Date.now();
+  const p = pending.get(obj.id);
   if (p) clearTimeout(p.t);
-  pending.set(w.id, { w, t: setTimeout(() => { pending.delete(w.id); persist(w); }, 400) });
+  pending.set(obj.id, { obj, t: setTimeout(() => { pending.delete(obj.id); persist(obj); }, 400) });
 }
-function saveNow(w) {
-  w.updatedAt = Date.now();
-  const p = pending.get(w.id);
-  if (p) { clearTimeout(p.t); pending.delete(w.id); }
-  persist(w);
+function saveNow(obj) {
+  obj.updatedAt = Date.now();
+  const p = pending.get(obj.id);
+  if (p) { clearTimeout(p.t); pending.delete(obj.id); }
+  persist(obj);
 }
 function flushSaves() {
-  for (const p of pending.values()) { clearTimeout(p.t); persist(p.w); }
+  for (const p of pending.values()) { clearTimeout(p.t); persist(p.obj); }
   pending.clear();
 }
 
-function removeWorkout(id) {
+function removeItem(store, id) {
   const p = pending.get(id);
   if (p) { clearTimeout(p.t); pending.delete(id); }
-  state.workouts = state.workouts.filter((w) => w.id !== id);
-  Store.del(id).catch((e) => { console.error(e); toast('Kunde inte ta bort passet'); });
+  state[store] = state[store].filter((x) => x.id !== id);
+  Store.del(store, id).catch((e) => { console.error(e); toast('Kunde inte ta bort'); });
 }
+const removeWorkout = (id) => removeItem('workouts', id);
+const removeTemplate = (id) => removeItem('templates', id);
 
 /* ---------- Övningsstatistik ---------- */
+const isFilled = (s) => s.weight != null || s.reps != null;
 
-/** Alla övningsnamn som använts, senast använda först. */
+/** Alla övningsnamn som använts (i pass och mallar), senast använda först. */
 function knownExercises() {
   const map = new Map();
-  for (const w of sortedWorkouts()) {
-    for (const e of w.exercises) {
-      const k = e.name.toLowerCase();
-      if (!map.has(k)) map.set(k, { name: e.name, count: 0 });
-      map.get(k).count++;
-    }
-  }
+  const add = (name) => {
+    const k = name.toLowerCase();
+    if (!map.has(k)) map.set(k, { name, count: 0 });
+    map.get(k).count++;
+  };
+  for (const w of sortedWorkouts()) w.exercises.forEach((e) => add(e.name));
+  for (const t of state.templates) t.exercises.forEach((e) => add(e.name));
   return [...map.values()];
 }
 
-const isFilled = (s) => s.weight != null || s.reps != null;
-
-/** Senaste tillfälle (före passet `cur`) då övningen kördes med minst ett set. */
+/** Senaste tillfälle (före passet `cur`) då övningen kördes med minst ett ifyllt set. */
 function lastPerformance(name, cur) {
   const k = name.toLowerCase();
   for (const w of sortedWorkouts()) {
@@ -250,6 +368,8 @@ function groupExercises(list) {
 function parseRoute() {
   const [a, b] = location.hash.replace(/^#\/?/, '').split('/');
   if (a === 'pass' && b && getWorkout(b)) return { name: 'workout', id: b };
+  if (a === 'mall' && b && getTemplate(b)) return { name: 'template', id: b };
+  if (a === 'historik') return { name: 'history' };
   if (a === 'backup') return { name: 'backup' };
   return { name: 'home' };
 }
@@ -263,10 +383,15 @@ function onRoute() {
   flushSaves();
   const prev = state.route;
   const next = parseRoute();
-  // Ett pass utan övningar behöver inte sparas när man lämnar det.
-  if (prev.name === 'workout' && prev.id !== next.id) {
-    const w = getWorkout(prev.id);
-    if (w && w.exercises.length === 0) removeWorkout(w.id);
+  // Pass och mallar utan övningar behöver inte sparas när man lämnar dem.
+  if (prev.id && prev.id !== next.id) {
+    if (prev.name === 'workout') {
+      const w = getWorkout(prev.id);
+      if (w && w.exercises.length === 0) removeWorkout(w.id);
+    } else if (prev.name === 'template') {
+      const t = getTemplate(prev.id);
+      if (t && t.exercises.length === 0) removeTemplate(t.id);
+    }
   }
   state.route = parseRoute();
   state.menuOpen = null;
@@ -285,16 +410,48 @@ function setTopbar(left, title, right) {
     <div class="tb-right">${right}</div>`;
 }
 
+const backHome = '<button class="tb-btn" data-act="go-home">‹ Hem</button>';
+
 function render() {
   const r = state.route;
   if (r.name === 'workout') renderWorkout(getWorkout(r.id));
+  else if (r.name === 'template') renderTemplate(getTemplate(r.id));
+  else if (r.name === 'history') renderHistory();
   else if (r.name === 'backup') renderBackup();
-  else renderHome();
+  else renderDashboard();
 }
 
-function renderHome() {
+/* --- Dashboard --- */
+function weekStats() {
+  const now = new Date();
+  const mon = mondayOf(now);
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(mon);
+    d.setDate(mon.getDate() + i);
+    days.push(toISO(d));
+  }
+  const prevMon = new Date(mon);
+  prevMon.setDate(mon.getDate() - 7);
+  const prevStart = toISO(prevMon);
+  // Bara pass där minst ett set är loggat räknas.
+  const done = state.workouts.filter((w) => w.exercises.some((e) => e.sets.some(isFilled)));
+  const thisWeek = done.filter((w) => w.date >= days[0] && w.date <= days[6]);
+  const lastWeek = done.filter((w) => w.date >= prevStart && w.date < days[0]);
+  const trainedDays = new Set(thisWeek.map((w) => w.date));
+  return { week: isoWeek(now), days, today: toISO(now), count: thisWeek.length, lastWeek: lastWeek.length, trainedDays };
+}
+
+function renderDashboard() {
   setTopbar('', 'Gymlogg', '<button class="tb-btn" data-act="go-backup">Backup</button>');
+  const ws = weekStats();
+  const dayLetters = ['M', 'T', 'O', 'T', 'F', 'L', 'S'];
+  const dots = ws.days.map((d, i) => `<span class="day${ws.trainedDays.has(d) ? ' done' : ''}${d === ws.today ? ' today' : ''}" title="${esc(fmtDate(d))}">${dayLetters[i]}</span>`).join('');
+
   const list = sortedWorkouts();
+  const todays = list.find((w) => w.date === ws.today);
+  const templates = sortedTemplates();
+
   const lastExport = localStorage.getItem(LS_LAST_EXPORT);
   const daysSince = lastExport ? (Date.now() - new Date(lastExport + 'T12:00:00')) / 864e5 : Infinity;
   const reminder = list.length >= 3 && daysSince > 14
@@ -302,12 +459,58 @@ function renderHome() {
     : '';
 
   $('#app').innerHTML = `
-    <button class="btn btn-primary btn-xl" data-act="new-workout">＋ Starta nytt pass</button>
+    <figure class="quote">
+      <figcaption>Dagens pepp</figcaption>
+      <blockquote>${esc(quoteOfTheDay())}</blockquote>
+    </figure>
+
+    <section class="week card">
+      <div class="week-top">
+        <div>
+          <div class="week-label">Vecka ${ws.week}</div>
+          <div class="week-count"><b>${ws.count}</b> pass denna vecka</div>
+        </div>
+        <div class="week-prev">Förra veckan<br><b>${ws.lastWeek}</b></div>
+      </div>
+      <div class="days">${dots}</div>
+    </section>
+
+    ${todays ? `<button class="btn btn-primary btn-xl" data-act="open-workout" data-id="${esc(todays.id)}">Fortsätt dagens pass ›</button>` : ''}
+    <button class="btn ${todays ? '' : 'btn-primary '}btn-xl" data-act="new-workout">＋ Starta tomt pass</button>
+
+    <h2 class="section-title">Starta från mall</h2>
+    ${templates.length ? `<ul class="tpl-list">${templates.map(templateItem).join('')}</ul>`
+      : '<p class="muted small">Med en mall får du alla övningar ifyllda direkt – du loggar bara set och reps. Skapa en här, eller spara ett pass som mall.</p>'}
+    <button class="btn btn-block" data-act="new-template">＋ Ny mall</button>
+
     ${reminder}
-    <h2 class="section-title">Historik</h2>
+
+    <h2 class="section-title">Senaste pass</h2>
     ${list.length
-      ? `<ul class="history">${list.map(historyItem).join('')}</ul>`
-      : '<p class="empty">Inga pass ännu. Tryck på ”Starta nytt pass” för att börja logga.</p>'}`;
+      ? `<ul class="history">${list.slice(0, 3).map(historyItem).join('')}</ul>
+         ${list.length > 3 ? `<button class="btn btn-block" data-act="go-history">Visa alla pass (${list.length})</button>` : ''}`
+      : '<p class="empty">Inga pass ännu. Starta ditt första pass ovan!</p>'}`;
+}
+
+function templateItem(t) {
+  const names = t.exercises.map((e) => e.name).join(' · ');
+  return `<li class="tpl-card">
+    <button class="tpl-start" data-act="start-template" data-id="${esc(t.id)}">
+      <span class="tpl-name">${esc(t.name)}</span>
+      <span class="tpl-go">Starta ›</span>
+      <span class="hist-names">${t.exercises.length} övn · ${esc(names)}</span>
+    </button>
+    <button class="icon-btn tpl-edit" data-act="edit-template" data-id="${esc(t.id)}" aria-label="Ändra mallen ${esc(t.name)}">✎</button>
+  </li>`;
+}
+
+/* --- Historik --- */
+function renderHistory() {
+  setTopbar(backHome, 'Historik', '');
+  const list = sortedWorkouts();
+  $('#app').innerHTML = list.length
+    ? `<ul class="history">${list.map(historyItem).join('')}</ul>`
+    : '<p class="empty">Inga pass ännu.</p>';
 }
 
 function historyItem(w) {
@@ -320,31 +523,9 @@ function historyItem(w) {
     </button></li>`;
 }
 
-function renderWorkout(w) {
-  setTopbar('<button class="tb-btn" data-act="go-home">‹ Alla pass</button>', 'Pass', '');
-  const groups = groupExercises(w.exercises);
-  let letter = 0;
-  let html = '';
-  groups.forEach((g, gi) => {
-    if (gi > 0) html += linkButton(g[0].e, false);
-    if (g.length > 1) {
-      const L = String.fromCharCode(65 + (letter % 26));
-      const color = SS_COLORS[letter % SS_COLORS.length];
-      letter++;
-      html += `<div class="ss-group" style="--ss:${color}">
-        <div class="ss-label">Superset ${L}</div>
-        ${g.map(({ e, i }, k) => (k > 0 ? linkButton(e, true) : '') + exerciseCard(w, e, i, `${L}${k + 1}`)).join('')}
-      </div>`;
-    } else {
-      html += exerciseCard(w, g[0].e, g[0].i, null);
-    }
-  });
-
-  $('#app').innerHTML = `
-    <label class="date-row"><span>Datum</span>
-      <input type="date" class="in-date" data-field="date" value="${esc(w.date)}" required></label>
-    <div class="exercises">${html || '<p class="empty">Lägg till din första övning nedan.</p>'}</div>
-    <section class="add-ex" id="addEx">
+/* --- Gemensamt: lägg till övning --- */
+function addExerciseSection(exercises) {
+  return `<section class="add-ex" id="addEx">
       <h2 class="section-title">Lägg till övning</h2>
       <div class="add-row">
         <input id="exInput" type="text" data-field="query" placeholder="Sök eller skriv ny övning"
@@ -352,8 +533,64 @@ function renderWorkout(w) {
           enterkeyhint="done" maxlength="80" value="${esc(state.query)}">
         <button class="btn btn-primary" data-act="add-ex">Lägg till</button>
       </div>
-      <div class="suggest" id="suggest">${suggestionsHtml(w)}</div>
-    </section>
+      <div class="suggest" id="suggest">${suggestionsHtml(exercises)}</div>
+    </section>`;
+}
+
+function suggestionsHtml(exercises) {
+  const inList = new Set(exercises.map((e) => e.name.toLowerCase()));
+  const q = state.query.trim().toLowerCase();
+  const known = knownExercises();
+  let list = known.filter((x) => !inList.has(x.name.toLowerCase()));
+  if (q) {
+    list = list.filter((x) => x.name.toLowerCase().includes(q));
+    list.sort((a, b) => (b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q)));
+  }
+  list = list.slice(0, q ? 12 : 10);
+  if (!list.length) {
+    return q ? '<p class="muted small">Ny övning – tryck ”Lägg till”.</p>'
+      : (known.length ? '' : '<p class="muted small">Övningar du lägger till dyker upp här som snabbval nästa gång.</p>');
+  }
+  return list.map((x) => `<button class="chip" data-act="add-ex-name" data-name="${esc(x.name)}">${esc(x.name)}</button>`).join('');
+}
+
+function linkButton(e, linked) {
+  return `<button class="link-btn${linked ? ' linked' : ''}" data-act="toggle-ss" data-ex="${esc(e.id)}">
+    ${linked ? '⛓ Superset · tryck för att koppla isär' : '⛓ Kör som superset med övningen ovanför'}</button>`;
+}
+
+/** Ritar övningar grupperade i superset. cardFn(e, i, tag) ger html för en övning. */
+function renderGrouped(exercises, cardFn) {
+  let letter = 0;
+  let html = '';
+  groupExercises(exercises).forEach((g, gi) => {
+    if (gi > 0) html += linkButton(g[0].e, false);
+    if (g.length > 1) {
+      const L = String.fromCharCode(65 + (letter % 26));
+      const color = SS_COLORS[letter % SS_COLORS.length];
+      letter++;
+      html += `<div class="ss-group" style="--ss:${color}">
+        <div class="ss-label">Superset ${L}</div>
+        ${g.map(({ e, i }, k) => (k > 0 ? linkButton(e, true) : '') + cardFn(e, i, `${L}${k + 1}`)).join('')}
+      </div>`;
+    } else {
+      html += cardFn(g[0].e, g[0].i, null);
+    }
+  });
+  return html;
+}
+
+/* --- Pass --- */
+function renderWorkout(w) {
+  setTopbar(backHome, 'Pass', '');
+  const html = renderGrouped(w.exercises, (e, i, tag) => exerciseCard(w, e, i, tag));
+
+  $('#app').innerHTML = `
+    <label class="date-row"><span>Datum</span>
+      <input type="date" class="in-date" data-field="date" value="${esc(w.date)}" required></label>
+    <div class="exercises">${html || '<p class="empty">Lägg till din första övning nedan.</p>'}</div>
+    ${addExerciseSection(w.exercises)}
+    ${w.exercises.length ? '<button class="btn btn-block btn-spaced" data-act="save-as-template">Spara passet som mall</button>' : ''}
     <button class="btn btn-danger-outline" data-act="delete-workout">Ta bort passet</button>
     <div class="bottom-spacer"></div>
     <nav class="bottombar">
@@ -362,27 +599,12 @@ function renderWorkout(w) {
     </nav>`;
 }
 
-function linkButton(e, linked) {
-  return `<button class="link-btn${linked ? ' linked' : ''}" data-act="toggle-ss" data-ex="${esc(e.id)}">
-    ${linked ? '⛓ Superset · tryck för att koppla isär' : '⛓ Kör som superset med övningen ovanför'}</button>`;
-}
-
 function exerciseCard(w, e, i, tag) {
   const last = lastPerformance(e.name, w);
   const lastHtml = last
     ? `<div class="last"><span class="last-label">Senast ${esc(fmtShortDate(last.date))}:</span> ${last.sets.map((s) => esc(fmtSet(s))).join(' · ')}</div>`
     : '<div class="last">Första gången – ingen tidigare logg.</div>';
-  const menu = state.menuOpen === e.id ? `
-    <div class="ex-menu">
-      <label class="field"><span>Namn</span>
-        <input type="text" class="in-name" data-field="name" value="${esc(e.name)}" maxlength="80"
-          autocomplete="off" enterkeyhint="done"></label>
-      <div class="menu-row">
-        <button class="btn" data-act="move-up" ${i === 0 ? 'disabled' : ''}>↑ Flytta upp</button>
-        <button class="btn" data-act="move-down" ${i === w.exercises.length - 1 ? 'disabled' : ''}>↓ Flytta ned</button>
-      </div>
-      <button class="btn btn-danger-outline" data-act="del-ex">Ta bort övningen</button>
-    </div>` : '';
+  const menu = state.menuOpen === e.id ? exerciseMenu(e, i, w.exercises.length) : '';
 
   const prevSets = last ? last.sets : [];
   return `<section class="ex" data-ex="${esc(e.id)}">
@@ -403,6 +625,19 @@ function exerciseCard(w, e, i, tag) {
   </section>`;
 }
 
+function exerciseMenu(e, i, total) {
+  return `<div class="ex-menu">
+      <label class="field"><span>Namn</span>
+        <input type="text" class="in-name" data-field="name" value="${esc(e.name)}" maxlength="80"
+          autocomplete="off" enterkeyhint="done"></label>
+      <div class="menu-row">
+        <button class="btn" data-act="move-up" ${i === 0 ? 'disabled' : ''}>↑ Flytta upp</button>
+        <button class="btn" data-act="move-down" ${i === total - 1 ? 'disabled' : ''}>↓ Flytta ned</button>
+      </div>
+      <button class="btn btn-danger-outline" data-act="del-ex">Ta bort övningen</button>
+    </div>`;
+}
+
 function setRow(s, j, prev) {
   const n = j + 1;
   const armed = state.armed === s.id;
@@ -418,22 +653,34 @@ function setRow(s, j, prev) {
   </div>`;
 }
 
-function suggestionsHtml(w) {
-  const inPass = new Set(w.exercises.map((e) => e.name.toLowerCase()));
-  const q = state.query.trim().toLowerCase();
-  let list = knownExercises().filter((x) => !inPass.has(x.name.toLowerCase()));
-  if (q) {
-    list = list.filter((x) => x.name.toLowerCase().includes(q));
-    list.sort((a, b) => (b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q)));
-  }
-  list = list.slice(0, q ? 12 : 10);
-  if (!list.length) {
-    return q ? '<p class="muted small">Ny övning – tryck ”Lägg till”.</p>'
-      : (knownExercises().length ? '' : '<p class="muted small">Övningar du lägger till dyker upp här som snabbval nästa gång.</p>');
-  }
-  return list.map((x) => `<button class="chip" data-act="add-ex-name" data-name="${esc(x.name)}">${esc(x.name)}</button>`).join('');
+/* --- Mall --- */
+function renderTemplate(t) {
+  setTopbar(backHome, 'Mall', '');
+  const html = renderGrouped(t.exercises, (e, i, tag) => `
+    <section class="ex tpl-ex" data-ex="${esc(e.id)}">
+      <div class="ex-head">
+        <h3 class="ex-name">${tag ? `<span class="ss-tag">${tag}</span>` : ''}${esc(e.name)}</h3>
+        <button class="icon-btn" data-act="move-up" ${i === 0 ? 'disabled' : ''} aria-label="Flytta upp">↑</button>
+        <button class="icon-btn" data-act="move-down" ${i === t.exercises.length - 1 ? 'disabled' : ''} aria-label="Flytta ned">↓</button>
+        <button class="icon-btn" data-act="tpl-del-ex" aria-label="Ta bort ${esc(e.name)}">✕</button>
+      </div>
+    </section>`);
+
+  $('#app').innerHTML = `
+    <label class="field tpl-name-field"><span>Mallens namn</span>
+      <input type="text" data-field="tname" value="${esc(t.name)}" maxlength="60" autocomplete="off"
+        enterkeyhint="done" placeholder="T.ex. Överkropp A"></label>
+    <div class="exercises">${html || '<p class="empty">Lägg till övningarna som ska ingå i mallen.</p>'}</div>
+    ${addExerciseSection(t.exercises)}
+    <button class="btn btn-danger-outline" data-act="delete-template">Ta bort mallen</button>
+    <div class="bottom-spacer"></div>
+    <nav class="bottombar">
+      <button class="btn" data-act="go-home">Klar</button>
+      <button class="btn btn-primary" data-act="start-template" data-id="${esc(t.id)}" ${t.exercises.length ? '' : 'disabled'}>Starta pass ›</button>
+    </nav>`;
 }
 
+/* --- Backup --- */
 function renderBackup() {
   setTopbar('<button class="tb-btn" data-act="go-home">‹ Tillbaka</button>', 'Backup', '');
   const sets = state.workouts.reduce((n, w) => n + countSets(w), 0);
@@ -441,7 +688,7 @@ function renderBackup() {
   $('#app').innerHTML = `
     <div class="card">
       <p>All data sparas bara i den här telefonen. Exportera regelbundet och spara filen i t.ex. <b>Filer → iCloud Drive</b>.</p>
-      <p class="muted">${state.workouts.length} pass · ${sets} set sparade.<br>Senaste export: ${le ? esc(fmtDate(le)) : 'aldrig'}</p>
+      <p class="muted">${state.workouts.length} pass · ${sets} set · ${nMallar(state.templates.length)} sparade.<br>Senaste export: ${le ? esc(fmtDate(le)) : 'aldrig'}</p>
     </div>
     <button class="btn btn-primary btn-xl" data-act="export">Exportera data (JSON)</button>
     <button class="btn btn-xl" data-act="import">Importera från fil</button>
@@ -450,26 +697,47 @@ function renderBackup() {
 }
 
 /* ---------- Åtgärder ---------- */
-function newWorkout() {
+function newWorkout(template) {
   const now = Date.now();
-  const w = { id: uid(), date: todayISO(), createdAt: now, updatedAt: now, exercises: [] };
+  const w = {
+    id: uid(), date: todayISO(), createdAt: now, updatedAt: now,
+    exercises: template ? template.exercises.map((e) => ({ id: uid(), name: e.name, linkPrev: e.linkPrev, sets: [] })) : []
+  };
   state.workouts.push(w);
   persist(w);
   navigate('#/pass/' + w.id);
 }
 
-function addExercise(w, rawName) {
+function newTemplate(fromWorkout) {
+  const now = Date.now();
+  const t = {
+    id: uid(),
+    name: fromWorkout ? `Pass ${fmtShortDate(fromWorkout.date)}` : `Mall ${state.templates.length + 1}`,
+    createdAt: now, updatedAt: now,
+    exercises: fromWorkout ? fromWorkout.exercises.map((e) => ({ id: uid(), name: e.name, linkPrev: e.linkPrev })) : []
+  };
+  state.templates.push(t);
+  persist(t);
+  navigate('#/mall/' + t.id);
+  if (fromWorkout) toast('Mallen sparades – ge den gärna ett namn');
+}
+
+/** Lägger till en övning i aktuellt pass eller aktuell mall. */
+function addExercise(rawName) {
+  const target = currentWorkout() || currentTemplate();
+  if (!target) return;
   const name = String(rawName || '').trim().slice(0, 80);
   if (!name) { $('#exInput')?.focus(); return; }
   // Använd samma stavning som tidigare om övningen finns sedan förut.
   const known = knownExercises().find((x) => x.name.toLowerCase() === name.toLowerCase());
-  const e = { id: uid(), name: known ? known.name : name, linkPrev: false, sets: [] };
-  w.exercises.push(e);
+  const e = { id: uid(), name: known ? known.name : name, linkPrev: false };
+  if (state.route.name === 'workout') e.sets = [];
+  target.exercises.push(e);
   state.query = '';
-  saveNow(w);
+  saveNow(target);
   document.activeElement?.blur();
   render();
-  const card = document.querySelector(`[data-ex="${CSS.escape(e.id)}"].ex`);
+  const card = document.querySelector(`.ex[data-ex="${CSS.escape(e.id)}"]`);
   card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
@@ -485,6 +753,25 @@ function addSet(w, e, copy) {
   if (copy) toast(`Set ${e.sets.length}: ${fmtSet(s)}`, 1400);
 }
 
+function moveExercise(target, e, dir) {
+  const i = target.exercises.indexOf(e);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= target.exercises.length) return;
+  [target.exercises[i], target.exercises[j]] = [target.exercises[j], target.exercises[i]];
+  target.exercises[0].linkPrev = false;
+  saveNow(target);
+  render();
+  document.querySelector(`.ex[data-ex="${CSS.escape(e.id)}"]`)?.scrollIntoView({ block: 'center' });
+}
+
+function removeExercise(target, e) {
+  target.exercises = target.exercises.filter((x) => x !== e);
+  if (target.exercises[0]) target.exercises[0].linkPrev = false;
+  state.menuOpen = null;
+  saveNow(target);
+  render();
+}
+
 function disarm() {
   if (!state.armed) return;
   state.armed = null;
@@ -492,15 +779,14 @@ function disarm() {
 }
 
 /* ---------- Backup ---------- */
-function backupFileName() {
-  return `gymlogg-backup-${todayISO()}.json`;
-}
-
 function exportData() {
   flushSaves();
-  const data = { app: 'gymlogg', version: 1, exportedAt: new Date().toISOString(), workouts: sortedWorkouts() };
+  const data = {
+    app: 'gymlogg', version: 2, exportedAt: new Date().toISOString(),
+    workouts: sortedWorkouts(), templates: sortedTemplates()
+  };
   const json = JSON.stringify(data, null, 2);
-  const name = backupFileName();
+  const name = `gymlogg-backup-${todayISO()}.json`;
   const markDone = () => { localStorage.setItem(LS_LAST_EXPORT, todayISO()); if (state.route.name === 'backup') renderBackup(); };
 
   const download = () => {
@@ -537,48 +823,75 @@ async function importFile(file) {
   }
   const arr = Array.isArray(data) ? data : data && data.workouts;
   if (!Array.isArray(arr)) { toast('Filen är ingen giltig Gymlogg-backup'); return; }
-  const ids = new Set();
-  const list = arr.map(normalizeWorkout).filter(Boolean).map((w) => {
-    if (ids.has(w.id)) w.id = uid();
-    ids.add(w.id);
-    return w;
-  });
-  if (!list.length) { toast('Inga pass hittades i filen'); return; }
+  const workouts = normalizeList(arr, normalizeWorkout);
+  // Äldre backuper saknar mallar – då behålls de mallar som finns.
+  const hasTemplates = data && Array.isArray(data.templates);
+  const templates = hasTemplates ? normalizeList(data.templates, normalizeTemplate) : null;
+  if (!workouts.length && !(templates && templates.length)) { toast('Inga pass hittades i filen'); return; }
 
-  if (state.workouts.length && !confirm(
-    `Importen ersätter all nuvarande data (${state.workouts.length} pass) med ${list.length} pass från filen.\n\nVill du fortsätta?`)) return;
+  const what = `${workouts.length} pass${hasTemplates ? ` och ${nMallar(templates.length)}` : ''}`;
+  const current = hasTemplates
+    ? `${state.workouts.length} pass och ${nMallar(state.templates.length)}`
+    : `${state.workouts.length} pass`;
+  if ((state.workouts.length || (hasTemplates && state.templates.length)) && !confirm(
+    `Importen ersätter nuvarande data (${current}) med ${what} från filen.\n\nVill du fortsätta?`)) return;
 
   flushSaves();
+  const data2 = { workouts };
+  if (hasTemplates) data2.templates = templates;
   try {
-    await Store.replaceAll(list);
+    await Store.replace(data2);
   } catch (e) {
     console.error(e);
     toast('Importen misslyckades');
     return;
   }
-  state.workouts = list;
-  toast(`Importerade ${list.length} pass`);
+  state.workouts = workouts;
+  if (hasTemplates) state.templates = templates;
+  toast(`Importerade ${what}`);
   render();
 }
 
 /* ---------- Händelser ---------- */
+function context(el) {
+  const target = currentWorkout() || currentTemplate();
+  const exEl = el.closest('[data-ex]');
+  const e = target && exEl ? target.exercises.find((x) => x.id === exEl.dataset.ex) : null;
+  const setEl = el.closest('[data-set]');
+  const s = e && e.sets && setEl ? e.sets.find((x) => x.id === setEl.dataset.set) : null;
+  return { target, w: currentWorkout(), t: currentTemplate(), e, s };
+}
+
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el || el.disabled) { disarm(); return; }
   const act = el.dataset.act;
   if (act !== 'del-set') disarm();
-
-  const w = currentWorkout();
-  const exEl = el.closest('[data-ex]');
-  const e = w && exEl ? w.exercises.find((x) => x.id === exEl.dataset.ex) : null;
-  const setEl = el.closest('[data-set]');
-  const s = e && setEl ? e.sets.find((x) => x.id === setEl.dataset.set) : null;
+  const { target, w, t, e, s } = context(el);
 
   switch (act) {
     case 'go-home': navigate('#/'); break;
     case 'go-backup': navigate('#/backup'); break;
-    case 'new-workout': newWorkout(); break;
+    case 'go-history': navigate('#/historik'); break;
+    case 'new-workout': newWorkout(null); break;
     case 'open-workout': navigate('#/pass/' + el.dataset.id); break;
+
+    case 'new-template': newTemplate(null); break;
+    case 'edit-template': navigate('#/mall/' + el.dataset.id); break;
+    case 'save-as-template': if (w) newTemplate(w); break;
+    case 'start-template': {
+      const tpl = getTemplate(el.dataset.id);
+      if (tpl && tpl.exercises.length) { flushSaves(); newWorkout(tpl); }
+      break;
+    }
+    case 'delete-template':
+      if (t && confirm(`Ta bort mallen ”${t.name}”?\n\nDina loggade pass påverkas inte.`)) {
+        removeTemplate(t.id);
+        toast('Mallen togs bort');
+        navigate('#/');
+      }
+      break;
+    case 'tpl-del-ex': if (t && e) removeExercise(t, e); break;
 
     case 'focus-add': {
       const input = $('#exInput');
@@ -586,8 +899,8 @@ document.addEventListener('click', (ev) => {
       input?.focus({ preventScroll: true });
       break;
     }
-    case 'add-ex': addExercise(w, $('#exInput').value); break;
-    case 'add-ex-name': addExercise(w, el.dataset.name); break;
+    case 'add-ex': addExercise($('#exInput').value); break;
+    case 'add-ex-name': addExercise(el.dataset.name); break;
 
     case 'delete-workout':
       if (w && confirm(`Ta bort passet från ${fmtDate(w.date)}?\n\nDet går inte att ångra.`)) {
@@ -606,36 +919,21 @@ document.addEventListener('click', (ev) => {
     case 'toggle-ss':
       if (!e) break;
       e.linkPrev = !e.linkPrev;
-      saveNow(w);
+      saveNow(target);
       render();
       break;
 
     case 'move-up':
-    case 'move-down': {
-      if (!e) break;
-      const i = w.exercises.indexOf(e);
-      const j = act === 'move-up' ? i - 1 : i + 1;
-      if (j < 0 || j >= w.exercises.length) break;
-      [w.exercises[i], w.exercises[j]] = [w.exercises[j], w.exercises[i]];
-      w.exercises[0].linkPrev = false;
-      saveNow(w);
-      render();
-      document.querySelector(`.ex[data-ex="${CSS.escape(e.id)}"]`)?.scrollIntoView({ block: 'center' });
+    case 'move-down':
+      if (e) moveExercise(target, e, act === 'move-up' ? -1 : 1);
       break;
-    }
 
     case 'del-ex':
-      if (e && confirm(`Ta bort övningen ”${e.name}” och dess ${e.sets.length} set?`)) {
-        w.exercises = w.exercises.filter((x) => x !== e);
-        if (w.exercises[0]) w.exercises[0].linkPrev = false;
-        state.menuOpen = null;
-        saveNow(w);
-        render();
-      }
+      if (w && e && confirm(`Ta bort övningen ”${e.name}” och dess ${e.sets.length} set?`)) removeExercise(w, e);
       break;
 
-    case 'add-set': if (e) addSet(w, e, false); break;
-    case 'copy-set': if (e && e.sets.length) addSet(w, e, true); break;
+    case 'add-set': if (w && e) addSet(w, e, false); break;
+    case 'copy-set': if (w && e && e.sets.length) addSet(w, e, true); break;
 
     case 'tog-drop':
     case 'tog-fail': {
@@ -669,74 +967,71 @@ document.addEventListener('click', (ev) => {
   }
 });
 
-function fieldContext(t) {
-  const w = currentWorkout();
-  const exEl = t.closest('[data-ex]');
-  const e = w && exEl ? w.exercises.find((x) => x.id === exEl.dataset.ex) : null;
-  const setEl = t.closest('[data-set]');
-  const s = e && setEl ? e.sets.find((x) => x.id === setEl.dataset.set) : null;
-  return { w, e, s };
-}
-
 document.addEventListener('input', (ev) => {
-  const t = ev.target;
-  const f = t.dataset && t.dataset.field;
+  const el = ev.target;
+  const f = el.dataset && el.dataset.field;
   if (!f) return;
-  const { w, e, s } = fieldContext(t);
+  const { target, w, t, e, s } = context(el);
   if (f === 'query') {
-    state.query = t.value;
-    if (w) $('#suggest').innerHTML = suggestionsHtml(w);
+    state.query = el.value;
+    if (target) $('#suggest').innerHTML = suggestionsHtml(target.exercises);
   } else if (f === 'weight' && s) {
-    s.weight = parseWeight(t.value);
+    s.weight = parseWeight(el.value);
     saveSoon(w);
   } else if (f === 'reps' && s) {
-    s.reps = parseReps(t.value);
+    s.reps = parseReps(el.value);
     saveSoon(w);
-  } else if (f === 'name' && e && t.value.trim()) {
-    e.name = t.value.trim().slice(0, 80);
-    saveSoon(w);
+  } else if (f === 'name' && e && el.value.trim()) {
+    e.name = el.value.trim().slice(0, 80);
+    saveSoon(target);
+  } else if (f === 'tname' && t && el.value.trim()) {
+    t.name = el.value.trim().slice(0, 60);
+    saveSoon(t);
   }
 });
 
 document.addEventListener('change', (ev) => {
-  const t = ev.target;
-  if (t.id === 'importFile') {
-    const file = t.files && t.files[0];
-    t.value = '';
+  const el = ev.target;
+  if (el.id === 'importFile') {
+    const file = el.files && el.files[0];
+    el.value = '';
     if (file) importFile(file);
     return;
   }
-  const f = t.dataset && t.dataset.field;
+  const f = el.dataset && el.dataset.field;
   if (!f) return;
-  const { w, e } = fieldContext(t);
-  if (!w) return;
-  if (f === 'date') {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(t.value)) {
-      w.date = t.value;
+  const { target, w, t, e } = context(el);
+  if (!target) return;
+  if (f === 'date' && w) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(el.value)) {
+      w.date = el.value;
       saveNow(w);
       render();
     } else {
-      t.value = w.date;
+      el.value = w.date;
     }
   } else if (f === 'name' && e) {
-    if (!t.value.trim()) t.value = e.name;
-    saveNow(w);
+    if (!el.value.trim()) el.value = e.name;
+    saveNow(target);
     render();
+  } else if (f === 'tname' && t) {
+    if (!el.value.trim()) el.value = t.name;
+    saveNow(t);
   } else if (f === 'weight' || f === 'reps') {
-    saveNow(w);
+    saveNow(target);
   }
 });
 
 document.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Enter') return;
-  const t = ev.target;
-  const f = t.dataset && t.dataset.field;
+  const el = ev.target;
+  const f = el.dataset && el.dataset.field;
   if (f === 'query') {
     ev.preventDefault();
-    addExercise(currentWorkout(), t.value);
-  } else if (f === 'name' || f === 'weight' || f === 'reps') {
+    addExercise(el.value);
+  } else if (f) {
     ev.preventDefault();
-    t.blur();
+    el.blur();
   }
 });
 
@@ -751,25 +1046,30 @@ document.addEventListener('focusout', () => {
 });
 
 // Spara allt innan appen stängs eller hamnar i bakgrunden.
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSaves(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushSaves();
+  // Ny dag sedan appen öppnades? Rita om dashboarden (nytt citat, ny vecka).
+  else if (state.route.name === 'home') render();
+});
 window.addEventListener('pagehide', flushSaves);
 window.addEventListener('hashchange', onRoute);
 
 /* ---------- Start ---------- */
 async function init() {
   await Store.init();
-  let raw = [];
+  let rawW = [];
+  let rawT = [];
   try {
-    raw = await Store.all();
+    [rawW, rawT] = await Promise.all([Store.all('workouts'), Store.all('templates')]);
   } catch (e) {
     console.error(e);
     toast('Kunde inte läsa sparad data');
   }
-  const ids = new Set();
-  state.workouts = (Array.isArray(raw) ? raw : []).map(normalizeWorkout).filter(Boolean)
-    .filter((w) => !ids.has(w.id) && ids.add(w.id));
-  // Städa bort tomma pass som blivit kvar (t.ex. om appen stängdes direkt).
+  state.workouts = normalizeList(rawW, normalizeWorkout);
+  state.templates = normalizeList(rawT, normalizeTemplate);
+  // Städa bort tomma pass och mallar som blivit kvar (t.ex. om appen stängdes direkt).
   state.workouts.filter((w) => !w.exercises.length).forEach((w) => removeWorkout(w.id));
+  state.templates.filter((t) => !t.exercises.length).forEach((t) => removeTemplate(t.id));
 
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
