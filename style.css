@@ -394,7 +394,7 @@ body.kbd .bottombar { display: none; }
   color: var(--accent);
 }
 .quote blockquote { margin: 8px 0 0; font-size: 21px; font-weight: 650; line-height: 1.35; }
-.quote blockquote::before { content: "”"; color: var(--accent); margin-right: 2px; }
+.quote blockquote::before { content: "“"; color: var(--accent); margin-right: 2px; }
 .quote blockquote::after { content: "”"; color: var(--accent); margin-left: 2px; }
 
 .week { padding: 16px; }
